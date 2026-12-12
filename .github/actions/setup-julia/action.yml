@@ -12,6 +12,10 @@ inputs:
     description: juliaup channel, used when url is empty
     required: false
     default: ''
+  dir:
+    description: Directory to install the tarball into (default $RUNNER_TEMP/julia)
+    required: false
+    default: ''
 runs:
   using: composite
   steps:
@@ -20,7 +24,8 @@ runs:
       shell: bash
       env:
         URL: ${{ inputs.url }}
-      run: echo "JULIA=$("$GITHUB_WORKSPACE/scripts/install-julia.sh" "$URL" "$RUNNER_TEMP/julia")" >> "$GITHUB_ENV"
+        DIR: ${{ inputs.dir }}
+      run: echo "JULIA=$("$GITHUB_WORKSPACE/scripts/install-julia.sh" "$URL" "${DIR:-$RUNNER_TEMP/julia}")" >> "$GITHUB_ENV"
     - name: Install with juliaup
       if: inputs.url == ''
       uses: julia-actions/install-juliaup@v3

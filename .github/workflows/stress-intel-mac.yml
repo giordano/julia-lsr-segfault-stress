@@ -21,8 +21,8 @@ on:
         description: 'Minutes of stress runs per job (jobs time out after 6 hours)'
         default: '300'
       replay_minutes:
-        description: 'Minutes of llc replay per job (jobs time out after 6 hours)'
-        default: '300'
+        description: 'Minutes of llc replay for each build (the replay job does both, and times out after 6 hours)'
+        default: '140'
       parallel:
         description: 'Image builds at the same time in each stress job'
         default: '2'
@@ -92,54 +92,74 @@ jobs:
   # Writes the optimised bitcode that Julia hands to the LLVM backend, then reruns
   # the backend on it with llc, which names the function being compiled if LSR
   # crashes. The bitcode is uploaded too, to replay it elsewhere (e.g. with an
-  # ASan build of LLVM on Linux).
+  # ASan build of LLVM on Linux). One job does the PR build, then the control
+  # build, so that with the 4 stress jobs the run needs 5 macOS jobs, the free
+  # plan's limit, and they all start at once.
   replay:
-    name: bitcode + llc replay ${{ matrix.build }}
+    name: bitcode + llc replay
     runs-on: ${{ inputs.runner }}
     timeout-minutes: 350
-    strategy:
-      fail-fast: false
-      matrix:
-        build: [pr, control]
-        include:
-          - build: pr
-            url: ${{ inputs.pr_build_url }}
-            channel: pr${{ inputs.pr }}
-          - build: control
-            url: ${{ inputs.control_build_url }}
-            channel: ${{ inputs.control_channel }}
     env:
-      OUT: ${{ github.workspace }}/replay-out
       DURATION_MINUTES: ${{ inputs.replay_minutes }}
       IMAGE_THREADS: ${{ inputs.image_threads }}
       CPU_TARGET: ${{ inputs.cpu_target }}
     steps:
       - uses: actions/checkout@v4
+
+      # PR build
       - uses: ./.github/actions/setup-julia
         with:
-          url: ${{ matrix.url }}
-          channel: ${{ matrix.channel }}
-      - name: System information
-        run: scripts/sysinfo.sh "$OUT"
-      - name: Dump optimised bitcode
-        run: scripts/dump-bitcode.sh "$OUT"
-      - name: Fetch the matching llc
-        run: echo "LLC=$(scripts/fetch-llvm.sh "$RUNNER_TEMP/llvm")" >> "$GITHUB_ENV"
-      - name: Replay the backend
-        run: BC="$OUT/sys.bc.a" DURATION=$((DURATION_MINUTES * 60)) scripts/replay.sh
+          url: ${{ inputs.pr_build_url }}
+          channel: pr${{ inputs.pr }}
+          dir: ${{ runner.temp }}/julia-pr
+      - name: PR - system information
+        run: scripts/sysinfo.sh $GITHUB_WORKSPACE/replay-out/pr
+      - name: PR - dump optimised bitcode
+        run: scripts/dump-bitcode.sh $GITHUB_WORKSPACE/replay-out/pr
+      - name: PR - fetch the matching llc
+        run: echo "LLC=$(scripts/fetch-llvm.sh "$RUNNER_TEMP/llvm-pr")" >> "$GITHUB_ENV"
+      - name: PR - replay the backend
+        run: OUT=$GITHUB_WORKSPACE/replay-out/pr BC=$GITHUB_WORKSPACE/replay-out/pr/sys.bc.a DURATION=$((DURATION_MINUTES * 60)) scripts/replay.sh
+
+      # Control build: runs even if the PR steps failed (a crash fails them).
+      - uses: ./.github/actions/setup-julia
+        if: ${{ !cancelled() }}
+        with:
+          url: ${{ inputs.control_build_url }}
+          channel: ${{ inputs.control_channel }}
+          dir: ${{ runner.temp }}/julia-control
+      - name: Control - system information
+        if: ${{ !cancelled() }}
+        run: scripts/sysinfo.sh $GITHUB_WORKSPACE/replay-out/control
+      - name: Control - dump optimised bitcode
+        if: ${{ !cancelled() }}
+        run: scripts/dump-bitcode.sh $GITHUB_WORKSPACE/replay-out/control
+      - name: Control - fetch the matching llc
+        if: ${{ !cancelled() }}
+        run: echo "LLC=$(scripts/fetch-llvm.sh "$RUNNER_TEMP/llvm-control")" >> "$GITHUB_ENV"
+      - name: Control - replay the backend
+        if: ${{ !cancelled() }}
+        run: OUT=$GITHUB_WORKSPACE/replay-out/control BC=$GITHUB_WORKSPACE/replay-out/control/sys.bc.a DURATION=$((DURATION_MINUTES * 60)) scripts/replay.sh
+
       - name: Summary
         if: always()
         run: |
-          {
-            echo "### replay ${{ matrix.build }}"
-            grep -E "^commit:" "$OUT/sysinfo.txt" || true
+          for b in pr control; do
+            echo "### replay $b"
+            grep -E "^commit:" "$GITHUB_WORKSPACE/replay-out/$b/sysinfo.txt" || true
             echo '```'
-            cat "$OUT/summary.txt" 2>/dev/null || echo "no summary"
+            cat "$GITHUB_WORKSPACE/replay-out/$b/summary.txt" 2>/dev/null || echo "no summary"
             echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+          done >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: replay-${{ matrix.build }}
-          path: ${{ github.workspace }}/replay-out
+          name: replay-pr
+          path: ${{ github.workspace }}/replay-out/pr
+          retention-days: 30
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-control
+          path: ${{ github.workspace }}/replay-out/control
           retention-days: 30

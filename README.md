@@ -27,10 +27,10 @@ macOS runner (`macos-15-intel` by default):
   The `scribble` mode sets `MallocScribble`, `MallocPreScribble` and
   `MallocGuardEdges`, so use-after-free reads see garbage instead of stale but
   valid data.
-- **`replay`** (2 jobs: PR and control): writes the optimised bitcode that Julia
-  hands to the LLVM backend (`--output-bc`, the input to the pass that crashed),
-  then reruns the backend on each partition with the matching `llc` from
-  `LLVM_full_jll`, for `replay_minutes`. If LSR crashes in `llc`, LLVM's own
+- **`replay`** (1 job, the PR build then the control build): writes the
+  optimised bitcode that Julia hands to the LLVM backend (`--output-bc`, the
+  input to the pass that crashed), then reruns the backend on each partition
+  with the matching `llc` from `LLVM_full_jll`, for `replay_minutes` per build. If LSR crashes in `llc`, LLVM's own
   crash handler names the function being compiled, and the partition's `.bc` is
   kept as a reproducer.
 
@@ -57,7 +57,7 @@ gh workflow run stress-intel-mac.yml
 ```
 
 The defaults are the intended setup. Inputs: `pr_build_url`, `control_build_url`,
-`pr`, `control_channel`, `stress_minutes` (300), `replay_minutes` (300),
+`pr`, `control_channel`, `stress_minutes` (300), `replay_minutes` (140 per build),
 `parallel` (2), `image_threads` (10, like the crashing job), `cpu_target`
 (`skylake`), `runner` (`macos-15-intel`).
 
@@ -70,9 +70,9 @@ progress then finish.
 - `stress`: about 5 minutes of setup, then `stress_minutes`, then at most one
   more run, then the upload. With the defaults that's roughly 5 h 10 min to
   5 h 30 min.
-- `replay`: setup, one image build with `--output-bc`, the `llc` download,
-  `replay_minutes`, one more round and the upload of `sys.bc.a` (about 180 MB):
-  roughly 5 h 15 min.
+- `replay`: for each build, setup, one image build with `--output-bc`, the
+  `llc` download, `replay_minutes` and one more round; then the uploads of the
+  two `sys.bc.a` (about 180 MB each). Roughly 5 h 10 min in all.
 
 On the runners (4 cores of an i7-8700B), a replay round takes about a minute.
 The length of a stress run will be in `results.tsv`; expect a few minutes, more
@@ -80,8 +80,9 @@ with 2 runs at a time and in the `scribble` mode.
 
 Notes:
 
-- The 6 jobs run concurrently if your plan allows that many macOS jobs (the free
-  plan allows 5, so one waits).
+- That's 5 jobs, the free plan's limit of concurrent macOS jobs, so they all
+  start at once. Don't start a second run before the first one ends: its jobs
+  would queue.
 - macOS minutes are free on public repositories; on private ones they are
   billed at a higher rate than Linux minutes.
 - An image build takes about 4.3 GB of memory with 10 threads; the runners have
