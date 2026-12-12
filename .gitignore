@@ -1,0 +1,5 @@
+out/
+replay-out/
+replay-asan/
+llvm/
+*.bc.a

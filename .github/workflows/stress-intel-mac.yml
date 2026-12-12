@@ -1,0 +1,130 @@
+name: LSR segfault stress test (Intel macOS)
+
+# Tries to reproduce the LoopStrengthReduce segfault seen in the CI of
+# JuliaLang/julia#65654, on Intel macs. See README.md.
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        description: 'Julia PR whose latest CI build to test (juliaup channel pr<N>)'
+        default: '65654'
+      control_channel:
+        description: 'juliaup channel to compare with (e.g. nightly)'
+        default: 'nightly'
+      stress_minutes:
+        description: 'Minutes of stress runs per job (jobs time out after 6 hours)'
+        default: '300'
+      replay_minutes:
+        description: 'Minutes of llc replay per job'
+        default: '240'
+      parallel:
+        description: 'Image builds at the same time in each stress job'
+        default: '2'
+      image_threads:
+        description: 'JULIA_IMAGE_THREADS (the crashing CI job used 10)'
+        default: '10'
+      cpu_target:
+        description: 'Julia -C argument (CI used native, on a Skylake i7-8700B)'
+        default: 'native'
+      runner:
+        description: 'Runner label of an Intel (x86_64) macOS runner'
+        default: 'macos-15-intel'
+
+jobs:
+  # Runs the crashing command (`--strip-metadata` test of test/cmdlineargs.jl)
+  # in a loop, keeping the output and macOS crash reports of failed runs.
+  stress:
+    name: stress ${{ matrix.build }} (malloc ${{ matrix.malloc }})
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [pr, control]
+        malloc: [default, scribble]
+    env:
+      OUT: ${{ github.workspace }}/out
+      DURATION_MINUTES: ${{ inputs.stress_minutes }}
+      PARALLEL: ${{ inputs.parallel }}
+      IMAGE_THREADS: ${{ inputs.image_threads }}
+      CPU_TARGET: ${{ inputs.cpu_target }}
+      MALLOC_MODE: ${{ matrix.malloc }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/install-juliaup@v3
+        with:
+          channel: ${{ matrix.build == 'pr' && format('pr{0}', inputs.pr) || inputs.control_channel }}
+      - name: Locate the julia binary
+        # Use the real binary rather than juliaup's launcher, so that signals
+        # and exit codes come straight from the process that crashes.
+        run: echo "JULIA=$(julia --startup-file=no -e 'print(joinpath(Sys.BINDIR, "julia"))')" >> "$GITHUB_ENV"
+      - name: System information
+        run: scripts/sysinfo.sh "$OUT"
+      - name: Stress
+        run: DURATION=$((DURATION_MINUTES * 60)) scripts/stress.sh
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### stress ${{ matrix.build }}, malloc ${{ matrix.malloc }}"
+            grep -E "^commit:|brand|machdep.cpu.brand" "$OUT/sysinfo.txt" || true
+            echo '```'
+            cat "$OUT/summary.txt" 2>/dev/null || echo "no summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: stress-${{ matrix.build }}-malloc-${{ matrix.malloc }}
+          path: ${{ github.workspace }}/out
+          include-hidden-files: false
+          retention-days: 30
+
+  # Writes the optimised bitcode that Julia hands to the LLVM backend, then reruns
+  # the backend on it with llc, which names the function being compiled if LSR
+  # crashes. The bitcode is uploaded too, to replay it elsewhere (e.g. with an
+  # ASan build of LLVM on Linux).
+  replay:
+    name: bitcode + llc replay ${{ matrix.build }}
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 350
+    strategy:
+      fail-fast: false
+      matrix:
+        build: [pr, control]
+    env:
+      OUT: ${{ github.workspace }}/replay-out
+      DURATION_MINUTES: ${{ inputs.replay_minutes }}
+      IMAGE_THREADS: ${{ inputs.image_threads }}
+      CPU_TARGET: ${{ inputs.cpu_target }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: julia-actions/install-juliaup@v3
+        with:
+          channel: ${{ matrix.build == 'pr' && format('pr{0}', inputs.pr) || inputs.control_channel }}
+      - name: Locate the julia binary
+        run: echo "JULIA=$(julia --startup-file=no -e 'print(joinpath(Sys.BINDIR, "julia"))')" >> "$GITHUB_ENV"
+      - name: System information
+        run: scripts/sysinfo.sh "$OUT"
+      - name: Dump optimised bitcode
+        run: scripts/dump-bitcode.sh "$OUT"
+      - name: Fetch the matching llc
+        run: echo "LLC=$(scripts/fetch-llvm.sh "$RUNNER_TEMP/llvm")" >> "$GITHUB_ENV"
+      - name: Replay the backend
+        run: BC="$OUT/sys.bc.a" DURATION=$((DURATION_MINUTES * 60)) scripts/replay.sh
+      - name: Summary
+        if: always()
+        run: |
+          {
+            echo "### replay ${{ matrix.build }}"
+            grep -E "^commit:" "$OUT/sysinfo.txt" || true
+            echo '```'
+            cat "$OUT/summary.txt" 2>/dev/null || echo "no summary"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: replay-${{ matrix.build }}
+          path: ${{ github.workspace }}/replay-out
+          retention-days: 30
