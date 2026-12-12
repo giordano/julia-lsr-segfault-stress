@@ -5,11 +5,17 @@ name: LSR segfault stress test (Intel macOS)
 on:
   workflow_dispatch:
     inputs:
+      pr_build_url:
+        description: 'Tarball of the build under test (default: julia#65654 at c88b79cb29, whose CI crashed); empty to use juliaup channel pr<pr>'
+        default: 'https://buildkite.com/organizations/julialang/pipelines/julia-pr/builds/7483/jobs/01a2659e-3d69-4333-af73-9e769114d700/artifacts/01a265b8-dfa8-47d7-8547-ece139809913'
+      control_build_url:
+        description: 'Tarball of the control build (default: master at 000fa07228, the base of c88b79cb29); empty to use juliaup channel control_channel'
+        default: 'https://julialangnightlies-s3.julialang.org/bin/macos/x86_64/1.15/julia-000fa07228-macos-x86_64.tar.gz'
       pr:
-        description: 'Julia PR whose latest CI build to test (juliaup channel pr<N>)'
+        description: 'Julia PR whose latest CI build to test, when pr_build_url is empty'
         default: '65654'
       control_channel:
-        description: 'juliaup channel to compare with (e.g. nightly)'
+        description: 'juliaup channel of the control build, when control_build_url is empty'
         default: 'nightly'
       stress_minutes:
         description: 'Minutes of stress runs per job (jobs time out after 6 hours)'
@@ -24,8 +30,8 @@ on:
         description: 'JULIA_IMAGE_THREADS (the crashing CI job used 10)'
         default: '10'
       cpu_target:
-        description: 'Julia -C argument (CI used native, on a Skylake i7-8700B)'
-        default: 'native'
+        description: 'Julia -C argument. CI used native on a Skylake i7-8700B; the runner VM has the same CPU but Julia names it ivybridge'
+        default: 'skylake'
       runner:
         description: 'Runner label of an Intel (x86_64) macOS runner'
         default: 'macos-15-intel'
@@ -42,6 +48,13 @@ jobs:
       matrix:
         build: [pr, control]
         malloc: [default, scribble]
+        include:
+          - build: pr
+            url: ${{ inputs.pr_build_url }}
+            channel: pr${{ inputs.pr }}
+          - build: control
+            url: ${{ inputs.control_build_url }}
+            channel: ${{ inputs.control_channel }}
     env:
       OUT: ${{ github.workspace }}/out
       DURATION_MINUTES: ${{ inputs.stress_minutes }}
@@ -51,17 +64,10 @@ jobs:
       MALLOC_MODE: ${{ matrix.malloc }}
     steps:
       - uses: actions/checkout@v4
-      - uses: julia-actions/install-juliaup@v3
-        env:
-          # PR builds are unsigned. Without this, juliaup asks on stdin whether
-          # to codesign them (ad hoc) and waits forever for an answer.
-          JULIAUP_PR_CODESIGN: 'yes'
+      - uses: ./.github/actions/setup-julia
         with:
-          channel: ${{ matrix.build == 'pr' && format('pr{0}', inputs.pr) || inputs.control_channel }}
-      - name: Locate the julia binary
-        # Use the real binary rather than juliaup's launcher, so that signals
-        # and exit codes come straight from the process that crashes.
-        run: echo "JULIA=$(julia --startup-file=no -e 'print(joinpath(Sys.BINDIR, "julia"))')" >> "$GITHUB_ENV"
+          url: ${{ matrix.url }}
+          channel: ${{ matrix.channel }}
       - name: System information
         run: scripts/sysinfo.sh "$OUT"
       - name: Stress
@@ -71,7 +77,7 @@ jobs:
         run: |
           {
             echo "### stress ${{ matrix.build }}, malloc ${{ matrix.malloc }}"
-            grep -E "^commit:|brand|machdep.cpu.brand" "$OUT/sysinfo.txt" || true
+            grep -E "^commit:|^Intel" "$OUT/sysinfo.txt" || true
             echo '```'
             cat "$OUT/summary.txt" 2>/dev/null || echo "no summary"
             echo '```'
@@ -81,7 +87,6 @@ jobs:
         with:
           name: stress-${{ matrix.build }}-malloc-${{ matrix.malloc }}
           path: ${{ github.workspace }}/out
-          include-hidden-files: false
           retention-days: 30
 
   # Writes the optimised bitcode that Julia hands to the LLVM backend, then reruns
@@ -96,6 +101,13 @@ jobs:
       fail-fast: false
       matrix:
         build: [pr, control]
+        include:
+          - build: pr
+            url: ${{ inputs.pr_build_url }}
+            channel: pr${{ inputs.pr }}
+          - build: control
+            url: ${{ inputs.control_build_url }}
+            channel: ${{ inputs.control_channel }}
     env:
       OUT: ${{ github.workspace }}/replay-out
       DURATION_MINUTES: ${{ inputs.replay_minutes }}
@@ -103,15 +115,10 @@ jobs:
       CPU_TARGET: ${{ inputs.cpu_target }}
     steps:
       - uses: actions/checkout@v4
-      - uses: julia-actions/install-juliaup@v3
-        env:
-          # PR builds are unsigned. Without this, juliaup asks on stdin whether
-          # to codesign them (ad hoc) and waits forever for an answer.
-          JULIAUP_PR_CODESIGN: 'yes'
+      - uses: ./.github/actions/setup-julia
         with:
-          channel: ${{ matrix.build == 'pr' && format('pr{0}', inputs.pr) || inputs.control_channel }}
-      - name: Locate the julia binary
-        run: echo "JULIA=$(julia --startup-file=no -e 'print(joinpath(Sys.BINDIR, "julia"))')" >> "$GITHUB_ENV"
+          url: ${{ matrix.url }}
+          channel: ${{ matrix.channel }}
       - name: System information
         run: scripts/sysinfo.sh "$OUT"
       - name: Dump optimised bitcode

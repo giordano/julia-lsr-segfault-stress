@@ -34,9 +34,17 @@ macOS runner (`macos-15-intel` by default):
   crash handler names the function being compiled, and the partition's `.bc` is
   kept as a reproducer.
 
-The builds come from juliaup: channel `pr<N>` (the PR's latest successful CI
-build) and `control_channel` (default `nightly`). Each job records the commit it
-actually tested in `sysinfo.txt`: `pr<N>` follows the PR's latest build.
+By default the builds are the one whose CI crashed (`c88b79cb29`, CI's own
+macOS x86_64 artifact) and its base on master (`000fa07228`, from the nightly
+server), so they differ only by the PR's change. Downloaded builds without a
+valid signature get an ad-hoc one. Leave `pr_build_url` or `control_build_url`
+empty to use juliaup instead: channel `pr<pr>` (the PR's latest successful CI
+build, which moves when the PR is updated) or `control_channel`. Each job
+records the commit it tested in `sysinfo.txt`.
+
+The code is compiled for `-C skylake`. CI used `-C native` on a Skylake
+i7-8700B; the runners have the same CPU and expose its features, but Julia
+names their CPU ivybridge, which would change LLVM's cost model.
 
 A job fails (red) if any run failed. All of its data is uploaded either way.
 
@@ -45,13 +53,13 @@ A job fails (red) if any run failed. All of its data is uploaded either way.
 Push this repository to GitHub, then:
 
 ```sh
-gh workflow run stress-intel-mac.yml                       # defaults
-gh workflow run stress-intel-mac.yml -f stress_minutes=60  # shorter
+gh workflow run stress-intel-mac.yml
 ```
 
-Inputs: `pr`, `control_channel`, `stress_minutes` (default 300), `replay_minutes`
-(300), `parallel` (2), `image_threads` (10, like the crashing job), `cpu_target`
-(`native`), `runner` (`macos-15-intel`).
+The defaults are the intended setup. Inputs: `pr_build_url`, `control_build_url`,
+`pr`, `control_channel`, `stress_minutes` (300), `replay_minutes` (300),
+`parallel` (2), `image_threads` (10, like the crashing job), `cpu_target`
+(`skylake`), `runner` (`macos-15-intel`).
 
 ### How long the jobs take
 
@@ -66,12 +74,9 @@ progress then finish.
   `replay_minutes`, one more round and the upload of `sys.bc.a` (about 180 MB):
   roughly 5 h 15 min.
 
-The length of one run on the runner is an estimate. A run takes about 165
-CPU-seconds on a fast x86_64 machine (about 65 s wall on 4 cores), so expect
-roughly 2-4 minutes on a 4-core Intel runner, twice that with 2 runs at a time,
-and longer in the `scribble` mode. Try a short run first (for example
-`-f stress_minutes=20 -f replay_minutes=10`): it checks the workflow and gives
-the real numbers in `results.tsv`.
+On the runners (4 cores of an i7-8700B), a replay round takes about a minute.
+The length of a stress run will be in `results.tsv`; expect a few minutes, more
+with 2 runs at a time and in the `scribble` mode.
 
 Notes:
 

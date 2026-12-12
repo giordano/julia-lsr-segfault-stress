@@ -1,0 +1,36 @@
+name: Install the Julia build under test
+description: >
+  Installs Julia from a tarball URL, or with juliaup when the URL is empty, and
+  sets JULIA to the julia binary (not juliaup's launcher, so that signals and
+  exit codes come straight from the process that crashes).
+inputs:
+  url:
+    description: Tarball of a Julia build; empty to use juliaup
+    required: false
+    default: ''
+  channel:
+    description: juliaup channel, used when url is empty
+    required: false
+    default: ''
+runs:
+  using: composite
+  steps:
+    - name: Install from the tarball
+      if: inputs.url != ''
+      shell: bash
+      env:
+        URL: ${{ inputs.url }}
+      run: echo "JULIA=$("$GITHUB_WORKSPACE/scripts/install-julia.sh" "$URL" "$RUNNER_TEMP/julia")" >> "$GITHUB_ENV"
+    - name: Install with juliaup
+      if: inputs.url == ''
+      uses: julia-actions/install-juliaup@v3
+      env:
+        # PR builds are unsigned. Without this, juliaup asks on stdin whether
+        # to codesign them (ad hoc) and waits forever for an answer.
+        JULIAUP_PR_CODESIGN: 'yes'
+      with:
+        channel: ${{ inputs.channel }}
+    - name: Locate the julia binary
+      if: inputs.url == ''
+      shell: bash
+      run: echo "JULIA=$(julia --startup-file=no -e 'print(joinpath(Sys.BINDIR, "julia"))')" >> "$GITHUB_ENV"
