@@ -5,7 +5,8 @@
 # Environment:
 #   JULIA          julia executable (default: julia)
 #   OUT            output directory (default: out)
-#   DURATION       stop starting new runs after this many seconds (default: 3600)
+#   DURATION       start no new run after this many seconds (default: 3600);
+#                  runs in progress then finish, which takes up to one run longer
 #   MAX_ITERS      stop after this many runs (default: unlimited)
 #   PARALLEL       runs at the same time (default: 1)
 #   IMAGE_THREADS  JULIA_IMAGE_THREADS for each run (default: 10, as in CI)
@@ -28,7 +29,7 @@ MAX_ITERS=${MAX_ITERS:-1000000000}
 PARALLEL=${PARALLEL:-1}
 STOP_ON_CRASH=${STOP_ON_CRASH:-0}
 
-# One run; called back by xargs as `stress.sh --one <id>`.
+# One run; called by the worker loops below as `stress.sh --one <id>`.
 if [ "${1:-}" = "--one" ]; then
     id=$2
     [ -e "$OUT/STOP" ] && exit 0
@@ -74,14 +75,23 @@ printf 'id\tseconds\texit\tmax_rss\terror\n' > "$OUT/results.tsv"
 malloc_env > /dev/null || exit 2
 echo "stress: $JULIA_FLAGS, IMAGE_THREADS=$IMAGE_THREADS, MALLOC_MODE=${MALLOC_MODE:-default}, PARALLEL=$PARALLEL, DURATION=${DURATION}s"
 
-export JULIA OUT IMAGE_THREADS CPU_TARGET MALLOC_MODE STOP_ON_CRASH
-deadline=$(( $(date +%s) + DURATION ))
-# Hand out run ids until the deadline; xargs keeps PARALLEL runs going.
-i=0
-while [ "$i" -lt "$MAX_ITERS" ] && [ "$(date +%s)" -lt "$deadline" ] && [ ! -e "$OUT/STOP" ]; do
-    i=$((i + 1))
-    echo "$i"
-done | xargs -n 1 -P "$PARALLEL" "$here/stress.sh" --one
+DEADLINE=$(( $(date +%s) + DURATION ))
+export JULIA OUT IMAGE_THREADS CPU_TARGET MALLOC_MODE STOP_ON_CRASH DEADLINE
+# PARALLEL worker loops; worker w does runs w, w + PARALLEL, w + 2 PARALLEL...
+# No run starts after the deadline, but the ones in progress finish.
+worker() {
+    id=$1
+    while [ "$id" -le "$MAX_ITERS" ] && [ "$(date +%s)" -lt "$DEADLINE" ] && [ ! -e "$OUT/STOP" ]; do
+        "$here/stress.sh" --one "$id"
+        id=$((id + PARALLEL))
+    done
+}
+w=1
+while [ "$w" -le "$PARALLEL" ]; do
+    worker "$w" &
+    w=$((w + 1))
+done
+wait
 
 runs=$(( $(wc -l < "$OUT/results.tsv") - 1 ))
 failed=$(ls "$OUT/failures" | wc -l | tr -d ' ')

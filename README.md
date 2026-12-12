@@ -49,9 +49,29 @@ gh workflow run stress-intel-mac.yml                       # defaults
 gh workflow run stress-intel-mac.yml -f stress_minutes=60  # shorter
 ```
 
-Inputs: `pr`, `control_channel`, `stress_minutes` (default 300; jobs time out
-after 350), `replay_minutes` (240), `parallel` (2), `image_threads` (10, like
-the crashing job), `cpu_target` (`native`), `runner` (`macos-15-intel`).
+Inputs: `pr`, `control_channel`, `stress_minutes` (default 300), `replay_minutes`
+(300), `parallel` (2), `image_threads` (10, like the crashing job), `cpu_target`
+(`native`), `runner` (`macos-15-intel`).
+
+### How long the jobs take
+
+GitHub-hosted jobs can run for at most 6 hours; these time out after 350
+minutes. The minutes are deadlines for *starting* runs or rounds: the ones in
+progress then finish.
+
+- `stress`: about 5 minutes of setup, then `stress_minutes`, then at most one
+  more run, then the upload. With the defaults that's roughly 5 h 10 min to
+  5 h 30 min.
+- `replay`: setup, one image build with `--output-bc`, the `llc` download,
+  `replay_minutes`, one more round and the upload of `sys.bc.a` (about 180 MB):
+  roughly 5 h 15 min.
+
+The length of one run on the runner is an estimate. A run takes about 165
+CPU-seconds on a fast x86_64 machine (about 65 s wall on 4 cores), so expect
+roughly 2-4 minutes on a 4-core Intel runner, twice that with 2 runs at a time,
+and longer in the `scribble` mode. Try a short run first (for example
+`-f stress_minutes=20 -f replay_minutes=10`): it checks the workflow and gives
+the real numbers in `results.tsv`.
 
 Notes:
 

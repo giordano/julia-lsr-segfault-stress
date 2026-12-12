@@ -15,8 +15,8 @@ on:
         description: 'Minutes of stress runs per job (jobs time out after 6 hours)'
         default: '300'
       replay_minutes:
-        description: 'Minutes of llc replay per job'
-        default: '240'
+        description: 'Minutes of llc replay per job (jobs time out after 6 hours)'
+        default: '300'
       parallel:
         description: 'Image builds at the same time in each stress job'
         default: '2'
