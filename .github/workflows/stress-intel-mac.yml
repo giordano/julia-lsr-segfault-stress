@@ -34,7 +34,7 @@ on:
         default: 'skylake'
       runner:
         description: 'Runner label of an Intel (x86_64) macOS runner'
-        default: 'macos-15-intel'
+        default: 'macos-26-intel'
 
 jobs:
   # Runs the crashing command (`--strip-metadata` test of test/cmdlineargs.jl)
@@ -63,7 +63,7 @@ jobs:
       CPU_TARGET: ${{ inputs.cpu_target }}
       MALLOC_MODE: ${{ matrix.malloc }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: ./.github/actions/setup-julia
         with:
           url: ${{ matrix.url }}
@@ -82,7 +82,7 @@ jobs:
             cat "$OUT/summary.txt" 2>/dev/null || echo "no summary"
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: stress-${{ matrix.build }}-malloc-${{ matrix.malloc }}
@@ -104,7 +104,7 @@ jobs:
       IMAGE_THREADS: ${{ inputs.image_threads }}
       CPU_TARGET: ${{ inputs.cpu_target }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
       # PR build
       - uses: ./.github/actions/setup-julia
@@ -151,13 +151,13 @@ jobs:
             cat "$GITHUB_WORKSPACE/replay-out/$b/summary.txt" 2>/dev/null || echo "no summary"
             echo '```'
           done >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: replay-pr
           path: ${{ github.workspace }}/replay-out/pr
           retention-days: 30
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: replay-control
